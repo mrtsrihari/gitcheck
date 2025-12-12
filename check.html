@@ -1,0 +1,211 @@
+<!-- github-checker.html
+A single-file sample HTML page to check a GitHub repository's public info and README.
+Features:
+ - Enter GitHub repo URL or owner/repo (example: octocat/Hello-World)
+ - Fetch repository metadata via GitHub API
+ - Fetch README (raw) and display it
+ - Optional: provide a Personal Access Token to access private repos or raise rate limits
+
+Usage: open this file in your browser, paste a repo (or URL), click "Check repo".
+
+Note: For private repos or to increase rate limits, provide a GitHub PAT with `repo` (or `public_repo`) scope.
+-->
+
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>GitHub Repo Checker — Sample</title>
+  <style>
+    :root{--bg:#0f1724;--card:#0b1220;--muted:#9aa6b2;--accent:#38bdf8}
+    html,body{height:100%;margin:0;font-family:Inter,system-ui,-apple-system,Segoe UI,Roboto,"Helvetica Neue",Arial}
+    body{background:linear-gradient(180deg,#071024 0%, #071a2b 100%);color:#e6eef6;display:flex;align-items:center;justify-content:center;padding:30px}
+    .card{background:rgba(255,255,255,0.02);border:1px solid rgba(255,255,255,0.04);padding:20px;border-radius:12px;max-width:900px;width:100%;box-shadow:0 10px 30px rgba(2,6,23,0.6)}
+    h1{margin:0 0 8px;font-size:20px}
+    p.lead{margin:0 0 18px;color:var(--muted);font-size:13px}
+    .row{display:flex;gap:12px;flex-wrap:wrap}
+    input,textarea,button,select{background:#071026;border:1px solid rgba(255,255,255,0.04);padding:10px;border-radius:8px;color:inherit;font-size:14px}
+    input[type=text]{flex:1;min-width:220px}
+    label{font-size:12px;color:var(--muted)}
+    .meta{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:10px;margin-top:14px}
+    .meta .item{background:rgba(255,255,255,0.02);padding:10px;border-radius:8px}
+    pre{background:#020617;padding:12px;border-radius:8px;overflow:auto;color:#cfeefd}
+    .muted{color:var(--muted);font-size:13px}
+    .small{font-size:12px}
+    .actions{display:flex;gap:8px;margin-top:12px}
+    a.button{display:inline-block;padding:8px 10px;border-radius:8px;background:linear-gradient(90deg,var(--accent),#7dd3fc);color:#04232a;text-decoration:none;font-weight:600}
+    .hint{margin-top:10px;color:var(--muted);font-size:13px}
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>GitHub Repo Checker — Sample HTML</h1>
+    <p class="lead">Paste a GitHub repository (owner/repo) or full URL, optionally add a Personal Access Token for private repos or higher rate limits.</p>
+
+    <div class="row">
+      <input id="repoInput" type="text" placeholder="e.g. octocat/Hello-World or https://github.com/octocat/Hello-World" />
+      <input id="tokenInput" type="text" placeholder="Optional: GitHub Personal Access Token (keep private)" />
+      <button id="checkBtn">Check repo</button>
+    </div>
+
+    <div class="hint">Tip: leave token empty for public repos. To check private repos, create a GitHub Personal Access Token (PAT) and paste it here. Do not share the token.</div>
+
+    <div id="result" style="margin-top:16px;display:none">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:12px">
+        <div>
+          <h2 id="repoName" style="margin:6px 0 4px;font-size:16px">Repository</h2>
+          <div id="repoDesc" class="muted small">Description...</div>
+        </div>
+        <div style="text-align:right">
+          <div id="repoStats" class="muted small">Stats</div>
+          <div style="margin-top:6px"><a id="openOnGH" class="button" target="_blank">Open on GitHub</a></div>
+        </div>
+      </div>
+
+      <div class="meta" style="margin-top:12px">
+        <div class="item">⭐ Stars: <strong id="stars">-</strong></div>
+        <div class="item">🍴 Forks: <strong id="forks">-</strong></div>
+        <div class="item">🐞 Open issues: <strong id="issues">-</strong></div>
+        <div class="item">🌲 Default branch: <strong id="branch">-</strong></div>
+      </div>
+
+      <div style="margin-top:14px">
+        <label class="small">Clone command</label>
+        <pre id="cloneCmd">git clone https://github.com/OWNER/REPO.git</pre>
+      </div>
+
+      <div style="margin-top:12px">
+        <label class="small">README (raw)</label>
+        <pre id="readmeArea">(click "Fetch README" to load)</pre>
+        <div class="actions">
+          <button id="fetchReadme">Fetch README</button>
+          <button id="rawLinkBtn">Open raw README on GitHub</button>
+        </div>
+      </div>
+
+      <div style="margin-top:12px">
+        <label class="small">HTTP Response / Debug</label>
+        <pre id="debugArea">(debug output)</pre>
+      </div>
+    </div>
+
+    <div id="error" style="margin-top:12px;color:#ffb4b4;display:none"></div>
+  </div>
+
+  <script>
+    const repoInput = document.getElementById('repoInput');
+    const tokenInput = document.getElementById('tokenInput');
+    const checkBtn = document.getElementById('checkBtn');
+    const result = document.getElementById('result');
+    const errorEl = document.getElementById('error');
+    const repoName = document.getElementById('repoName');
+    const repoDesc = document.getElementById('repoDesc');
+    const stars = document.getElementById('stars');
+    const forks = document.getElementById('forks');
+    const issues = document.getElementById('issues');
+    const branch = document.getElementById('branch');
+    const cloneCmd = document.getElementById('cloneCmd');
+    const openOnGH = document.getElementById('openOnGH');
+    const fetchReadmeBtn = document.getElementById('fetchReadme');
+    const readmeArea = document.getElementById('readmeArea');
+    const debugArea = document.getElementById('debugArea');
+    const rawLinkBtn = document.getElementById('rawLinkBtn');
+
+    function parseRepo(input){
+      input = (input || '').trim();
+      if(!input) return null;
+      // accept owner/repo or full GitHub URL
+      try{
+        if(input.includes('github.com')){
+          const u = new URL(input);
+          const parts = u.pathname.split('/').filter(Boolean);
+          if(parts.length >= 2) return {owner:parts[0], repo:parts[1]};
+        }
+      }catch(e){/* ignore */}
+      const parts = input.split('/').filter(Boolean);
+      if(parts.length === 2) return {owner:parts[0], repo:parts[1]};
+      return null;
+    }
+
+    async function ghFetch(path, token){
+      const headers = { 'Accept': 'application/vnd.github.v3+json' };
+      if(token) headers['Authorization'] = 'token ' + token;
+      const resp = await fetch('https://api.github.com' + path, { headers });
+      return resp;
+    }
+
+    checkBtn.addEventListener('click', async ()=>{
+      clearError();
+      const parsed = parseRepo(repoInput.value);
+      if(!parsed){ showError('Could not understand repository. Use owner/repo or a GitHub URL.'); return; }
+      const {owner, repo} = parsed;
+      try{
+        result.style.display = 'none';
+        readmeArea.textContent = '(click "Fetch README" to load)';
+        debugArea.textContent = '';
+        const token = tokenInput.value.trim() || null;
+        const resp = await ghFetch(`/repos/${owner}/${repo}`, token);
+        debugArea.textContent += `GET /repos/${owner}/${repo} --> ${resp.status} ${resp.statusText}\n`;
+        if(resp.status === 200){
+          const data = await resp.json();
+          repoName.textContent = data.full_name;
+          repoDesc.textContent = data.description || 'No description';
+          stars.textContent = data.stargazers_count;
+          forks.textContent = data.forks_count;
+          issues.textContent = data.open_issues_count;
+          branch.textContent = data.default_branch;
+          cloneCmd.textContent = `git clone https://github.com/${owner}/${repo}.git`;
+          openOnGH.href = data.html_url;
+          openOnGH.textContent = 'Open on GitHub';
+          rawLinkBtn.onclick = ()=>{ window.open(`https://raw.githubusercontent.com/${owner}/${repo}/${data.default_branch}/README.md`, '_blank'); }
+          result.style.display = 'block';
+        } else if(resp.status === 404){
+          showError('Repository not found (404). Check the owner and repo name or if it is private.');
+        } else if(resp.status === 401 || resp.status === 403){
+          const text = await resp.text();
+          showError(`Access error: ${resp.status} ${resp.statusText}. You may need a token or hit rate limits.`);
+          debugArea.textContent += text;
+        } else {
+          const t = await resp.text();
+          showError(`Unexpected response: ${resp.status} ${resp.statusText}`);
+          debugArea.textContent += t;
+        }
+      }catch(err){
+        showError('Network/error: ' + err.message);
+      }
+    });
+
+    fetchReadmeBtn.addEventListener('click', async ()=>{
+      clearError();
+      const parsed = parseRepo(repoInput.value);
+      if(!parsed){ showError('Enter a repo first'); return; }
+      const {owner, repo} = parsed;
+      const token = tokenInput.value.trim() || null;
+      readmeArea.textContent = 'Loading README...';
+      try{
+        // Request raw README (best effort). Use Accept header to ask for raw content.
+        const headers = { 'Accept': 'application/vnd.github.v3.raw' };
+        if(token) headers['Authorization'] = 'token ' + token;
+        const resp = await fetch(`https://api.github.com/repos/${owner}/${repo}/readme`, { headers });
+        debugArea.textContent += `GET /repos/${owner}/${repo}/readme --> ${resp.status} ${resp.statusText}\n`;
+        if(resp.status === 200){
+          const text = await resp.text();
+          readmeArea.textContent = text || '(empty)';
+        } else if(resp.status === 404){
+          readmeArea.textContent = '(README not found)';
+        } else {
+          const t = await resp.text();
+          showError(`Could not fetch README: ${resp.status} ${resp.statusText}`);
+          debugArea.textContent += t;
+        }
+      }catch(err){
+        showError('Error fetching README: ' + err.message);
+      }
+    });
+
+    function showError(msg){ errorEl.style.display = 'block'; errorEl.textContent = msg; }
+    function clearError(){ errorEl.style.display = 'none'; errorEl.textContent = ''; }
+  </script>
+</body>
+</html>
